@@ -524,13 +524,13 @@ describe("workouts", () => {
     expect((await call("GET", `/v1/sessions/${auto.body.id}`)).body.difficulty).toBe("intermediate");
     expect((await call("POST", "/v1/plans", { ...input, difficulty: "hard" })).status).toBe(400);
   });
-  test("a session ended early stays open but locked; reminder and skipped can still change", async () => {
+  test("a session ended early still counts as trained and locked; reminder and skipped can still change", async () => {
     const { s } = await seed();
     const input = { date: "2026-11-19", title: "t", items: [{ exerciseId: s.id, sets: 2, reps: 10, restSec: 60, restAfterSec: 90 }] };
     const created = (await sched(input)).body;
-    await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: created.id, status: "ended_early" });
+    const uploaded = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: created.id, status: "ended_early" })).body;
     const got = (await call("GET", `/v1/sessions/${created.id}`)).body;
-    expect(got.completedAt).toBeNull();
+    expect(got.completedAt).toBe(uploaded.endedAt);
     expect(got.workoutIds).toHaveLength(1);
     const other = (await call("POST", "/v1/plans", { title: "o", items: input.items })).body;
     expect((await call("PUT", `/v1/sessions/${created.id}`, { date: input.date, planId: other.id })).status).toBe(409);
@@ -630,72 +630,41 @@ describe("workouts", () => {
     expect((await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sets: [L, L] })).status).toBe(400);
   });
 
-  test("a workout completes its session only if its sets match the items", async () => {
+  test("a completed workout allows skipped or partial sets; empty or all-skipped demotes to ended_early", async () => {
     const { s } = await seed();
     const input = { date: "2026-11-19", title: "t", items: [{ exerciseId: s.id, sets: 2, reps: 10, restSec: 60, restAfterSec: 90 }] };
     const sess = (await sched(input)).body;
     const set = (n: number, over: Record<string, unknown> = {}) => ({ ...w("x").sets[0], exerciseId: s.id, set: n, ...over });
-    // "completed" with a skipped set is a contradiction.
-    expect((await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id,
-      sets: [set(1), set(2, { status: "skipped" })] })).status).toBe(400);
-    // Another exercise, an item that isn't there, or a missing set: stored, but the session stays open.
-    for (const sets of [[set(1, { exerciseId: "other" }), set(2)], [set(1), set(2), set(1, { itemIndex: 3 })], [set(1)]]) {
-      expect((await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets })).status).toBe(201);
-    }
-    expect((await call("GET", `/v1/sessions/${sess.id}`)).body.completedAt).toBeNull();
-  });
-
-  test("a one-sided move needs both sides of every set to complete the session", async () => {
-    const one = (await call("POST", "/v1/exercises", { ...squat, name: "单腿臀桥", unilateral: true })).body;
-    const sess = (await sched({ date: "2026-11-19", title: "t",
-      items: [{ exerciseId: one.id, sets: 1, reps: 10, restSec: 60, restAfterSec: 90 }] })).body;
-    const side = (s: string) => ({ ...w("x").sets[0], exerciseId: one.id, set: 1, side: s });
-    await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets: [side("left")] });
-    expect((await call("GET", `/v1/sessions/${sess.id}`)).body.completedAt).toBeNull();
-    const both = { ...w(crypto.randomUUID()), sessionId: sess.id, sets: [side("left"), side("right"), { ...side("x"), side: null }] };
-    expect((await call("POST", "/v1/workouts", both)).body.status).toBe("ended_early"); // whole and sides of one set
-    await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets: [side("left"), side("right")] });
-    expect((await call("GET", `/v1/sessions/${sess.id}`)).body.completedAt).not.toBeNull();
-  });
-
-  test("a record that doesn't cover its session (or has no sets) is stored as ended early", async () => {
-    const { s } = await seed();
-    const sess = (await sched({ date: "2026-11-19", title: "t",
-      items: [{ exerciseId: s.id, sets: 2, reps: 10, restSec: 60, restAfterSec: 90 }] })).body;
-    const first = { ...w("x").sets[0], exerciseId: s.id, set: 1 };
-    const part = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets: [first] })).body;
-    expect(part.status).toBe("ended_early");
+    // Skipped or partial sets played to the end stay "completed" and complete the session.
+    const withSkip = await call("POST", "/v1/workouts", {
+      ...w(crypto.randomUUID()), sessionId: sess.id, sets: [set(1), set(2, { status: "skipped", actualReps: 0 })],
+    });
+    expect(withSkip.status).toBe(201);
+    expect(withSkip.body.status).toBe("completed");
+    expect((await call("GET", `/v1/sessions/${sess.id}`)).body.completedAt).toBe(withSkip.body.endedAt);
+    // Empty or all-skipped sets are demoted to ended_early instead of rejected.
     expect((await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets: [] })).body.status).toBe("ended_early");
-    const whole = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id,
-      sets: [first, { ...first, set: 2 }] })).body;
-    expect(whole.status).toBe("completed");
-    const extra = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id,
-      sets: [first, { ...first, set: 2 }, { ...first, set: 3 }] })).body;
-    expect(extra.status).toBe("ended_early");
+    expect((await call("POST", "/v1/workouts", {
+      ...w(crypto.randomUUID()), sessionId: sess.id, sets: [set(1, { status: "skipped", actualReps: 0 })],
+    })).body.status).toBe("ended_early");
   });
 
-  test("a record is settled against the plan as trained; a later correction keeps it", async () => {
+  test("a correction keeps completed status and cannot turn ended_early into completed", async () => {
     const { s } = await seed();
     const sess = (await sched({ date: "2026-11-19", title: "t",
       items: [{ exerciseId: s.id, sets: 1, reps: 10, restSec: 60, restAfterSec: 90 }] })).body;
     const planned = sess.items;
-    // The plan gains a set while the workout is under way.
-    const plan = (await call("GET", "/v1/plans")).body.find((p: { id: string }) => p.id === sess.planId);
-    await call("PUT", `/v1/plans/${plan.id}`, { title: plan.title, note: plan.note, items: [{ ...planned[0], sets: 2 }] });
     const sets = [{ ...w("x").sets[0], exerciseId: s.id, set: 1 }];
     const asTrained = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets, planned })).body;
     expect(asTrained.status).toBe("completed");
     expect(asTrained.planned).toBeUndefined(); // not stored
-    // Without the snapshot (older apps): the plan as it is now.
-    expect((await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets })).body.status).toBe("ended_early");
-    // Rating it later doesn't settle it again against the edited plan.
+    // Rating it later keeps completed.
     const fixed = (await call("PUT", `/v1/workouts/${asTrained.id}`, { ...asTrained, effort: 5 })).body;
     expect(fixed.status).toBe("completed");
     expect(fixed.effort).toBe(5);
-    // Nor can a correction complete one that was settled as ended early.
-    const early = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, sets })).body;
-    const full = [...sets, { ...sets[0], set: 2 }];
-    expect((await call("PUT", `/v1/workouts/${early.id}`, { ...early, sets: full, status: "completed" })).body.status).toBe("ended_early");
+    // A correction cannot turn ended_early into completed.
+    const early = (await call("POST", "/v1/workouts", { ...w(crypto.randomUUID()), sessionId: sess.id, status: "ended_early", sets })).body;
+    expect((await call("PUT", `/v1/workouts/${early.id}`, { ...early, status: "completed" })).body.status).toBe("ended_early");
   });
 
   test("completion follows the real instant across UTC offsets; workout changes bump the session", async () => {
@@ -718,7 +687,8 @@ describe("workouts", () => {
     await call("PUT", `/v1/workouts/${late.id}`, { ...late, status: "ended_early" });
     const pulled = (await call("GET", `/v1/sessions?updatedSince=${encodeURIComponent(mark)}`)).body;
     expect(pulled.map((x: { id: string }) => x.id)).toEqual([sess.id]);
-    expect(pulled[0].completedAt).toBe(early.endedAt);
+    // Ended-early still counts as trained, so completedAt remains the latest recorded workout's endedAt.
+    expect(pulled[0].completedAt).toBe(late.endedAt);
   });
 
   test("sessions are scheduled today to 14 days ahead; an existing date may stay", async () => {
@@ -822,7 +792,7 @@ describe("grouped circuits and 50-item limit", () => {
     })).status).toBe(400);
   });
 
-  test("a grouped session requires all rounds to complete", async () => {
+  test("a grouped session with skipped rounds still completes", async () => {
     const { s, p } = await seed();
     const sess = (await sched({
       date: "2026-11-19", title: "circuit",
@@ -840,12 +810,15 @@ describe("grouped circuits and 50-item limit", () => {
       startedAt: "2026-11-19T10:00:00Z", endedAt: "2026-11-19T10:15:00Z",
       status: "completed", sets,
     });
-    // Only round 1 done -> ended_early
+    // Skipping round 2 while playing to the end stays "completed" and completes the session.
     const part = (await call("POST", "/v1/workouts", workout([
       { ...baseSet, itemIndex: 0, exerciseId: s.id, set: 1 },
       { ...baseSet, itemIndex: 1, exerciseId: p.id, set: 1, plannedReps: null, plannedSeconds: 20, actualReps: null, actualSeconds: 20 },
+      { ...baseSet, itemIndex: 0, exerciseId: s.id, set: 2, actualReps: 0, status: "skipped" },
+      { ...baseSet, itemIndex: 1, exerciseId: p.id, set: 2, plannedReps: null, plannedSeconds: 20, actualReps: null, actualSeconds: 0, status: "skipped" },
     ]))).body;
-    expect(part.status).toBe("ended_early");
+    expect(part.status).toBe("completed");
+    expect((await call("GET", `/v1/sessions/${sess.id}`)).body.completedAt).toBe(part.endedAt);
     // Both rounds done -> completed
     const full = (await call("POST", "/v1/workouts", workout([
       { ...baseSet, itemIndex: 0, exerciseId: s.id, set: 1 },

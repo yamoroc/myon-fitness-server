@@ -5,7 +5,8 @@ schedules, plans and workout logs on your own server instead of the iPhone: **Me
 scripts, or an AI assistant of your own, can plan your training through the API while the app plays it.
 
 Bun + Hono + SQLite, one process, one data directory. The in-app AI coach is not part of this server; it keeps working
-through Myon's own service wherever your data is.
+through Myon's own service wherever your data is. (Don't want to run a server? One-time unlock users can also use
+zero-server **Me › Health & Data › External AI Export & Import** inside the app.)
 
 Guide (中文 / English): https://www.miaclass.cn/fitness/self-host.html
 
@@ -60,11 +61,13 @@ Tunnels such as Cloudflare Tunnel or Tailscale Funnel work too.
   yourself.
 - Updates: `git pull && docker compose up -d --build`. Database migrations run on start.
 
-## API
+## API & Agent Skill
 
 `GET /openapi.json` describes every endpoint (`/v1/exercises`, `/v1/plans`, `/v1/sessions`, `/v1/workouts`,
-`/v1/changes`, `/v1/media`). Every `/v1/*` call needs `Authorization: Bearer <token>`. The app only deals with explicit
+`/v1/review/month`, `/v1/changes`, `/v1/media`). Every `/v1/*` call needs `Authorization: Bearer <token>`. The app only deals with explicit
 numbers (sets, reps or seconds, tempo, rest); deciding what to train is up to you or your agent.
+
+**Using with Claude Code / Codex / OpenClaw / Cursor:** copy [`skill/SKILL.md`](skill/SKILL.md) into your agent's skills directory (e.g. `~/.claude/skills/myon-fitness/SKILL.md`) and set `MYON_BASE_URL` and `MYON_COACH_TOKEN` in your environment. Your AI assistant can then read workout logs, review progress, build plans, and schedule sessions directly onto your phone.
 
 ## Development
 

@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkDurationCopy, checkTargetMinutes, estimate, estimateMinutes, topDurationItems } from "./estimate";
-import { effectiveSets } from "./groups";
 import { autoDifficulty } from "./difficulty";
 import { builtinPlans, bundledMedia } from "./builtin";
 import {
@@ -109,14 +108,13 @@ export function createApp(cfg: AppConfig) {
        FROM workouts WHERE session_id = ? ORDER BY julianday(ended), created_at`,
     ).all(r.id);
     const data = stored(SessionInput, r.data);
-    // Settled at upload (see `settled`): "completed" already means it covered the plan as it was then. One ended
-    // early leaves the session open (but locked, see PUT).
-    const done = ws.filter((w) => w.status === "completed");
+    // Any recorded workout marks the session trained (a skipped-set or ended-early run is still a real workout;
+    // it must not fall back into "to reschedule").
     const plan = content(data.planId);
     return {
       date: data.date, planId: data.planId, remindAt: data.remindAt, remindNote: data.remindNote, skipped: data.skipped,
       id: r.id, title: plan.title, note: plan.note, items: plan.items, difficulty: plan.difficulty,
-      completedAt: done.at(-1)?.ended ?? null, workoutIds: ws.map((w) => w.id),
+      completedAt: ws.at(-1)?.ended ?? null, workoutIds: ws.map((w) => w.id),
       estimate: estimate(plan.items, getExercise), autoDifficulty: autoDifficulty(plan.items, getExercise),
       createdAt: r.created_at, updatedAt: r.updated_at, updatedBy: r.updated_by,
     };
@@ -125,42 +123,15 @@ export function createApp(cfg: AppConfig) {
     ...stored(WorkoutInput, r.data), createdAt: r.created_at, updatedAt: r.updated_at, updatedBy: r.updated_by,
   });
 
-  /** Every set of every item logged done (both sides of a one-sided move), and no row pointing at an item that
-   *  isn't there. */
-  const covers = (items: Items,
-    sets: { itemIndex: number; exerciseId: string; set: number; status: string; side?: string | null }[]) => {
-    const totals = items.map((_, i) => effectiveSets(items, i));
-    // Every row belongs to a planned set: the app has no extra sets, so one beyond the plan isn't the session as planned.
-    if (sets.some((x) => items[x.itemIndex]?.exerciseId !== x.exerciseId || x.status !== "done" || x.set > (totals[x.itemIndex] ?? 0))) {
-      return false;
-    }
-    return items.every((it, i) => {
-      const mine = sets.filter((x) => x.itemIndex === i);
-      const twoSided = getExercise(it.exerciseId)?.unilateral === true;
-      // One row per set, or for a one-sided move left and right; a row without a side counts whole (as before
-      // sides were logged apart). A whole row beside side rows is a conflicting record, not a done set.
-      const has = (n: number) => {
-        const sides = mine.filter((x) => x.set === n).map((x) => x.side ?? null);
-        if (sides.length === 1) return sides[0] === null || !twoSided;
-        return twoSided && sides.length === 2 && sides.includes("left") && sides.includes("right");
-      };
-      const total = totals[i] ?? it.sets;
-      for (let n = 1; n <= total; n++) if (!has(n)) return false;
-      return true;
-    });
-  };
   /**
-   * "completed" is only kept for a record that has sets and covers its session's plan (when the session is known);
-   * otherwise it is stored as ended_early, so progress and badges don't count a partial record as a whole one.
-   * Not refused: the upload would then be stuck in the app's queue.
+   * "completed" means the player ran to the end (even if some sets were skipped or partial), as long as at least one
+   * set was trained; empty or all-skipped uploads are stored as ended_early instead of rejected (refusing would jam
+   * the app's upload queue).
    */
-  const settled = <W extends z.infer<typeof WorkoutInput>>({ planned, ...w }: W): W => {
+  const settled = <W extends z.infer<typeof WorkoutInput>>({ planned: _, ...w }: W): W => {
     if (w.status !== "completed") return w as W;
-    const r = w.sessionId ? db.query<Row, [string]>("SELECT * FROM sessions WHERE id = ?").get(w.sessionId) : null;
-    // Against the plan as trained (it may have been edited since the workout started).
-    const items = planned ?? (r ? content(stored(SessionInput, r.data).planId).items : null);
-    const whole = w.sets.length > 0 && (!items || covers(items, w.sets));
-    return (whole ? w : { ...w, status: "ended_early" }) as W;
+    const trained = w.sets.some((x) => x.status !== "skipped");
+    return (trained ? w : { ...w, status: "ended_early" }) as W;
   };
   /** A workout changes its session's completedAt / workoutIds: bump the session so updatedSince pulls see it. */
   const touchSessions = (...ids: (string | null | undefined)[]) => {
@@ -769,11 +740,9 @@ export function createApp(cfg: AppConfig) {
       const before = getWorkout(id);
       if (body.id !== id) return c.json({ error: "id_mismatch" }, 400);
       if (!before) return c.json({ error: "not_found" }, 404);
-      // Settled when it was uploaded (as in local mode): a correction keeps "completed" even if the plan has changed
-      // since, and can't turn one ended early into a completed one.
-      // Moved to another session, it is checked against that one's plan.
-      const input = before.status !== "completed" ? { ...body, status: before.status }
-        : body.sessionId !== before.sessionId ? settled(body) : body;
+      // Settled when it was uploaded (as in local mode): a correction keeps "completed" unless all sets became
+      // skipped/empty, and can't turn one ended early into a completed one.
+      const input = before.status !== "completed" ? { ...body, status: before.status } : settled(body);
       const actor = c.get("actor");
       db.transaction(() => {
         db.query("UPDATE workouts SET session_id = ?, date = ?, data = ?, updated_at = ?, updated_by = ? WHERE id = ?")

@@ -120,7 +120,7 @@ export const Session = SessionInput.extend({
   note: z.string().openapi({ description: "Read-only, the plan's" }),
   items: z.array(SessionItem).openapi({ description: "Read-only, the plan's (as it is now)" }),
   difficulty: Difficulty.nullable().openapi({ description: "Read-only, the plan's hand-set label" }),
-  completedAt: z.string().nullable().openapi({ description: "endedAt of the latest completed (not ended_early) workout for this session, or null" }),
+  completedAt: z.string().nullable().openapi({ description: "endedAt of the latest recorded workout for this session (completed or ended_early), or null" }),
   workoutIds: z.array(z.string()).openapi({ description: "Workouts uploaded for this session, oldest first" }),
   autoDifficulty: Difficulty.nullable()
     .openapi({ description: "Read-only: tier of the main section's mean exercise level weighted by working time (<2 beginner, <3.3 intermediate, <4 advanced, else expert); null if no exercise has a level" }),
@@ -186,7 +186,8 @@ export const WorkoutInput = z
     date: DateStr,
     startedAt: z.iso.datetime({ offset: true }),
     endedAt: z.iso.datetime({ offset: true }),
-    status: z.enum(["completed", "ended_early"]),
+    status: z.enum(["completed", "ended_early"])
+      .openapi({ description: "completed = played to the end (may include skipped/partial sets); ended_early = stopped early by the user" }),
     sets: z
       .array(WorkoutSet)
       // Enough for 50 items x 20 sets/rounds x 2 sides (with a generous headroom for grouped circuits).
@@ -221,9 +222,6 @@ export const WorkoutInput = z
   })
   .refine((w) => w.pausedSec * 1000 <= Date.parse(w.endedAt) - Date.parse(w.startedAt) + 1000, {
     message: "pausedSec is longer than the workout", path: ["pausedSec"],
-  })
-  .refine((w) => w.status !== "completed" || w.sets.every((x) => x.status === "done"), {
-    message: "a completed workout has every set done; use ended_early otherwise", path: ["status"],
   })
   .openapi("WorkoutInput");
 
