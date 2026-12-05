@@ -284,8 +284,11 @@ describe("plans", () => {
     const input = { title: "下肢", items: [{ exerciseId: s.id, sets: 1, reps: 10, restSec: 0, restAfterSec: 0 }] };
     const plain = (await call("POST", "/v1/plans", input)).body;
     const a = (await call("POST", "/v1/sessions", { date: "2026-11-20", planId: plain.id })).body;
+    // 04:00Z: still 11-18 in UTC-5, so that phone's "today" goes too (no session left on an archived plan).
+    const west = (await call("POST", "/v1/sessions", { date: "2026-11-18", planId: plain.id })).body;
     const del = await call("DELETE", `/v1/plans/${plain.id}`);
-    expect(del.body).toEqual({ archived: false, deletedSessions: [a.id] });
+    expect(del.body.archived).toBe(false);
+    expect([...del.body.deletedSessions].sort()).toEqual([a.id, west.id].sort());
     expect((await call("GET", "/v1/plans")).body).toEqual([]);
     expect((await call("GET", `/v1/sessions/${a.id}`)).status).toBe(404);
     expect((await call("DELETE", `/v1/plans/${plain.id}`)).status).toBe(404);

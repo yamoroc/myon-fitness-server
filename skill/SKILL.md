@@ -26,7 +26,7 @@ H=(-H "Authorization: Bearer $MYON_COACH_TOKEN" -H "Content-Type: application/js
 
 ## Choose The Workflow
 
-- **Read / Review**: inspect exercise library, recent workouts, monthly summary, current plans, and upcoming sessions. Safe, read-only.
+- **Read / Review**: inspect exercise library, recent workouts, current plans, and upcoming sessions. Safe, read-only.
 - **Write / Schedule**: create or update plans and schedule sessions into the next 14 days. Only write when the user clearly asks to save, update, or schedule; otherwise show the proposed plan and ask for confirmation first.
 
 ## Read Commands
@@ -41,7 +41,7 @@ curl -s "${H[@]}" "$MYON_BASE_URL/v1/exercises?equipment=none&pattern=squat"
 Supported `pattern` values: `squat`, `hinge`, `lunge`, `push`, `pull`, `core`, `calf`, `mobility`, `cardio`, `other`.
 Each exercise includes `id`, `name`, `mode` (`reps` or `time`), `unilateral` (counts are per side), `tempoSec`, `pauseSec`, `level` (1–5), `muscles`, `equipment`, `tags`.
 
-### 2. Pull Recent Workouts & Monthly Review
+### 2. Pull Recent Workouts
 
 ```bash
 # By date range (YYYY-MM-DD, inclusive)
@@ -49,10 +49,10 @@ curl -s "${H[@]}" "$MYON_BASE_URL/v1/workouts?from=2026-12-01&to=2026-12-14"
 
 # Incremental pull for nightly/weekly recaps
 curl -s "${H[@]}" "$MYON_BASE_URL/v1/workouts?updatedSince=2026-12-01T00:00:00Z"
-
-# Monthly rollup (completed sessions, minutes, muscle sets, top exercises)
-curl -s "${H[@]}" "$MYON_BASE_URL/v1/review/month?month=2026-12"
 ```
+
+There is no monthly-summary endpoint: for a monthly review, pull the month with `from`/`to` and total it yourself
+(sessions, minutes from `startedAt`/`endedAt`, sets per exercise).
 
 Workout records contain: `sessionId`, `date`, `startedAt`, `endedAt`, `status` (`completed` or `ended_early`), `effort` (1–10 Apple Workout scale; `null` if unrated), `heartRateAvg`, `activeKcal`, `note`, and per-set `sets[]` (`itemIndex`, `exerciseId`, `set`, `side`, `plannedReps|plannedSeconds`, `actualReps|actualSeconds`, `weightKg`, `status`: `done|partial|skipped`).
 

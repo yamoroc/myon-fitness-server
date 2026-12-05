@@ -64,7 +64,7 @@ Tunnels such as Cloudflare Tunnel or Tailscale Funnel work too.
 ## API & Agent Skill
 
 `GET /openapi.json` describes every endpoint (`/v1/exercises`, `/v1/plans`, `/v1/sessions`, `/v1/workouts`,
-`/v1/review/month`, `/v1/changes`, `/v1/media`). Every `/v1/*` call needs `Authorization: Bearer <token>`. The app only deals with explicit
+`/v1/changes`, `/v1/media`). Every `/v1/*` call needs `Authorization: Bearer <token>`. The app only deals with explicit
 numbers (sets, reps or seconds, tempo, rest); deciding what to train is up to you or your agent.
 
 **Using with Claude Code / Codex / OpenClaw / Cursor:** copy [`skill/SKILL.md`](skill/SKILL.md) into your agent's skills directory (e.g. `~/.claude/skills/myon-fitness/SKILL.md`) and set `MYON_BASE_URL` and `MYON_COACH_TOKEN` in your environment. Your AI assistant can then read workout logs, review progress, build plans, and schedule sessions directly onto your phone.

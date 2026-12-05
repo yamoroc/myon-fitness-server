@@ -587,7 +587,9 @@ export function createApp(cfg: AppConfig) {
       if (before.locked) {
         return c.json({ error: "plan_locked", details: "this plan is locked; unlock it in the app first" }, 409);
       }
-      const actor = c.get("actor"), today = dayAt(clock(), 8);
+      // Same bound as checkDate: an unplayed session is "upcoming" if its day hasn't ended somewhere (UTC-12), so a
+      // user in any time zone never keeps today's session pointing at an archived plan.
+      const actor = c.get("actor"), today = dayAt(clock(), -12);
       const rows = db.query<Row, [string]>("SELECT * FROM sessions WHERE json_extract(data, '$.planId') = ?").all(id);
       const doomed = rows.map(toSession).filter((s) => s.date >= today && s.workoutIds.length === 0);
       const archived = rows.length > doomed.length;
